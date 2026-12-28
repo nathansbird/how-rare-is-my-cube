@@ -1,0 +1,25 @@
+{
+  "name": "how-rare-is-my-cube",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "wasm": "asc assembly/prover.ts -o src/proof/prover.wasm -O3 --noAssert --converge --runtime stub --enable threads --enable simd --enable bulk-memory --sharedMemory --importMemory --initialMemory 704 --maximumMemory 704 --memoryBase 1024",
+    "dev": "pnpm wasm && vite --host",
+    "build": "pnpm wasm && tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "pnpm wasm && vitest run",
+    "bench": "pnpm wasm && node test/bench.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "assemblyscript": "^0.28.21",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/rubik": "^6.0.0",
+    "lucide": "^1.96.0"
+  }
+}

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How rare is my cube?</title>
+<meta name="description" content="Scan your Rubik's Cube and find out how rare its scramble is, out of 43 quintillion.">
+<meta name="theme-color" content="#f7b3c6">
+<meta property="og:title" content="How rare is my cube?">
+<meta property="og:description" content="Scan your cube. Find out how rare its scramble is, out of 43 quintillion.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="%VITE_SITE_URL%/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<main>
+  <section id="home" class="screen">
+    <h1>How rare is my cube?</h1>
+    <div class="cube-slot"></div>
+    <div class="lead">
+      <p>A cube can be in 43,252,003,274,489,856,000 states. Show me yours and I will tell you how rare it is.</p>
+      <button class="main" id="scan" data-icon="Camera">Scan my cube</button>
+      <div class="row"><button id="by-hand" data-icon="Paintbrush">By hand</button><button id="random" data-icon="Shuffle">Random cube</button><button class="to-cubes" data-icon="Boxes" hidden>My cubes</button></div>
+    </div>
+  </section>
+
+  <section id="edit" class="screen" hidden>
+    <div class="narrow">
+      <h2 id="edit-title" tabindex="-1"></h2>
+      <p id="edit-says" role="status"></p>
+      <div id="net"></div>
+      <div id="paints" role="radiogroup" aria-label="Colour to paint with"></div>
+      <button class="main" id="edit-done"></button>
+      <div class="row"><button id="edit-scan" data-icon="Camera">Scan instead</button><button id="edit-home" data-icon="X">Cancel</button></div>
+    </div>
+  </section>
+
+  <section id="proof" class="screen" hidden>
+    <div class="stage">
+      <div class="cube-slot"></div>
+      <div class="status">
+        <h2 id="proof-title" tabindex="-1" aria-live="polite"></h2>
+        <div id="bar"><i></i></div>
+        <p id="proof-says"></p>
+        <button id="proof-peek" hidden>Show me what you know so far</button>
+      </div>
+    </div>
+    <ol class="ladder" id="proof-ladder"></ol>
+  </section>
+
+  <section id="result" class="screen" hidden>
+    <div class="verdict">
+      <div class="words">
+        <h2 id="tier" tabindex="-1"></h2>
+        <p id="odds"></p>
+        <p id="why"></p>
+        <div class="row"><button class="main" id="share" data-icon="Share">Share it</button><button id="again" data-icon="RotateCcw">Check another</button><button class="to-cubes" data-icon="Boxes" hidden>My cubes</button></div>
+        <p id="shared" role="status"></p>
+      </div>
+      <div class="cube-slot"></div>
+    </div>
+    <div class="standing">
+      <h3 id="rank"></h3>
+      <ol class="ladder" id="result-ladder"></ol>
+      <p class="small">Counts from 16 moves up are estimates, from <a href="https://www.cube20.org/" target="_blank" rel="noopener">cube20.org</a>. A half turn counts as one move.</p>
+      <button class="text" id="fix">Is a colour wrong? Fix it</button>
+    </div>
+    <aside id="pitch">
+      <h2></h2>
+      <p></p>
+      <a class="button" href="#solver" data-icon="ScanLine">Get the solver app</a>
+    </aside>
+  </section>
+
+  <section id="cubes" class="screen" hidden>
+    <h2 tabindex="-1">My cubes</h2>
+    <p id="cubes-says"></p>
+    <div class="row">
+      <div id="views" role="group" aria-label="View"><button id="view-pile" data-icon="Boxes" aria-label="Pile" title="Pile"></button><button id="view-grid" data-icon="LayoutGrid" aria-label="Grid" title="Grid"></button></div>
+      <button id="cubes-scan" data-icon="Camera">Scan</button><button id="cubes-home" data-icon="X">Close</button>
+    </div>
+    <ol id="cube-list"></ol>
+    <canvas id="cubes-view" aria-hidden="true"></canvas>
+  </section>
+</main>
+
+<div id="live" role="dialog" aria-modal="true" aria-label="Scan your cube" hidden>
+  <canvas id="live-view"></canvas><video id="live-video" muted playsinline></video>
+  <header><strong id="live-count">0 of 6 sides</strong><span class="row"><button id="live-flip" data-icon="FlipHorizontal2" hidden>Flip</button><button id="live-close" data-icon="X">Close</button></span></header>
+  <footer><p id="live-says" role="status"></p><div id="live-sides"></div><button class="main" id="live-start" data-icon="Camera" hidden>Try the camera again</button></footer>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
