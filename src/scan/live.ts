@@ -102,7 +102,7 @@ function seek(l: Session, frame: Frame, now: number) {
     if (data.place) l.place = data.place
     if (data.pose) l.q.offer = data.pose
   }
-  finder!.postMessage({ n, d, w: frame.w, h: frame.h, foc: frame.foc, refs: l.q.refs, known: l.q.named ? l.q.known : null, roi: l.tap }, [d])
+  finder!.postMessage({ n, d, w: frame.w, h: frame.h, foc: frame.foc, refs: l.q.refs, known: l.q.expects, roi: l.tap }, [d])
 }
 
 function tick(l: Session) {
@@ -111,7 +111,7 @@ function tick(l: Session) {
   const vw = video.videoWidth, vh = video.videoHeight
   if (!vw) { requestAnimationFrame(next); return }
   const k = 480 / Math.max(vw, vh), w = Math.round(vw * k), h = Math.round(vh * k)
-  if (small.width !== w || small.height !== h) { small.width = w; small.height = h }
+  if (small.width !== w || small.height !== h) { small.width = w; small.height = h; smallCtx.imageSmoothingQuality = 'high' }
   if (whole.width !== vw || whole.height !== vh) { whole.width = vw; whole.height = vh }
   wholeCtx.drawImage(video, 0, 0)
   smallCtx.drawImage(whole, 0, 0, w, h)
@@ -129,7 +129,7 @@ function tick(l: Session) {
   const q = l.q
   q.push(frame)
   seek(l, frame, now)
-  const pose = q.e < 17 ? q.P : null
+  const pose = q.sound ? q.P : null
   if (q.e < 10 && ++l.fine === 25) holdColours(l.stream.getVideoTracks()[0])
   if (pose) l.lostAt = now
   if (q.named) {
@@ -146,7 +146,8 @@ function tick(l: Session) {
 }
 
 function ask(l: Session, pose: Pose) {
-  if (!l.q.named) return 'Got it. Hold still a moment'
+  // it takes two centres to know which side is which, so one side alone never gets any further
+  if (!l.q.named) return [0, 1, 2, 3, 4, 5].filter(f => facing(pose, f) > 0.3).length > 1 ? 'Got it. Hold still a moment' : 'Got it. Now tilt it to show me a second side'
   const left = [0, 1, 2, 3, 4, 5].map(f => ({ f, n: l.gather.missing(f) })).filter(x => x.n)
   if (!left.length) return 'Checking the colours'
   // stay with one side until it is read, then take whichever is quickest to turn to
@@ -182,7 +183,7 @@ function mark(l: Session, frame: Frame, pose: Pose) {
     draw.stroke()
     if (facing(pose, f) < 0.2) continue
     for (let k = 0; k < 9; k++) {
-      const s = f * 9 + k, c = l.gather.doubtful(s) ? -1 : l.q.sure(s), q = at(T.at(f, (k % 3) - 1, ((k / 3) | 0) - 1))
+      const s = f * 9 + k, c = l.gather.doubtful(s) ? -1 : l.q.showing(s), q = at(T.at(f, (k % 3) - 1, ((k / 3) | 0) - 1))
       draw.beginPath()
       draw.arc(q[0], q[1], u * (c < 0 ? 0.09 : 0.2), 0, 7)
       draw.fillStyle = c < 0 ? '#ffffffb0' : HEX[c]

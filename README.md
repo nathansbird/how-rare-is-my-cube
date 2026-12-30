@@ -12,7 +12,7 @@ The camera and the solver's threads both need HTTPS (or localhost) and the two h
 Set `VITE_SITE_URL` in `.env` to the real address before launch, or link previews will have no picture.
 
 - `assembly/prover.ts`: the exact solver. Every shorter length is ruled out before an answer is given.
-- `src/cube/tracker.js`, `src/cube/engine.js`: taken from the Live cube solver artifact.
+- `src/cube/tracker.js`, `src/cube/engine.js`: taken from the Live cube solver artifact. The tracker's scan follows `CubeScanner`, `Fitter`, `Lines` and `Edges` in the solver app.
 - `src/rarity.ts`: counts per distance from cube20.org, and the tiers. Solved and impossible cubes are not ranked.
 - `src/inventory.ts`: the cubes a person has scanned, kept in `localStorage`.
 - `src/cube/pile.ts`: the physics of the pile on the My cubes page. `src/cube/paint.ts` draws its cubes.

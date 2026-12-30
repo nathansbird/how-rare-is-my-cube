@@ -19,7 +19,7 @@ export const Tracker = (() => {
   for (let f = 0; f < 6; f++) for (const [du, dv] of [[1,0],[-1,0],[0,1],[0,-1]]) {
     const n = [0,1,2].map(i => A[f][i] * du + B[f][i] * dv), g = N.findIndex(m => m.every((x, i) => x === n[i]));
     for (const t of [-1.2, -.8, -.2, .2, .8, 1.2]) RIM.push({ f, g,
-      a: at(f, du * 1.32 + (du ? 0 : t), dv * 1.32 + (dv ? 0 : t)), b: at(f, du * 1.78 + (du ? 0 : t), dv * 1.78 + (dv ? 0 : t)) });
+      a: at(f, du * 1.32 + (du ? 0 : t), dv * 1.32 + (dv ? 0 : t)), b: at(f, du * 1.78 + (du ? 0 : t), dv * 1.78 + (dv ? 0 : t)), c: at(f, du * 2.3 + (du ? 0 : t), dv * 2.3 + (dv ? 0 : t)) });
   }
 
   /* ---------- colour ---------- */
@@ -90,6 +90,9 @@ export const Tracker = (() => {
      known: per-sticker colour (or null). Lower is better. */
   const buf = new Float32Array(27), ix = new Int32Array(9), MEAN = new Float32Array(162);
   const PAIRS = [[0,1],[1,2],[3,4],[4,5],[6,7],[7,8],[0,3],[3,6],[1,4],[4,7],[2,5],[5,8]]; // neighbours on one side
+  // where four stickers of a side meet, with four tries round about each, and which of those each pair of neighbours touches
+  const CROSS = [0,1,2,3,4,5].map(f => [[-.5,-.5],[.5,-.5],[-.5,.5],[.5,.5]].map(([u, v]) => [[0,0],[.07,.07],[-.07,.07],[.07,-.07],[-.07,-.07]].map(([a, b]) => at(f, u + a, v + b))));
+  const TOUCH = PAIRS.map(([i, j]) => [0,1,2,3].filter(c => { const s = (c >> 1) * 3 + c % 2, r = [s, s + 1, s + 3, s + 4]; return r.includes(i) && r.includes(j); })), GAP = new Float64Array(4);
   // stickers that meet across an edge belong to one piece, so they never match
   const MEET = (() => { const o = []; for (let s = 0; s < 54; s++) for (let t = s + 1; t < 54; t++) { const f = s / 9 | 0, g = t / 9 | 0; if (f === g) continue; const a = at(f, s % 3 - 1, (s % 9 / 3 | 0) - 1, 1), b = at(g, t % 3 - 1, (t % 9 / 3 | 0) - 1, 1); if (a.every((x, i) => x === b[i])) o.push([s, t]); } return o; })();
   const clash = vis => { let c = 0, n = 0; for (const [s, t] of MEET) { if (!vis(s / 9 | 0) || !vis(t / 9 | 0)) continue; const p = s * 3, q = t * 3; if (MEAN[p] === 1e3 || MEAN[q] === 1e3) continue; n++; const e = Math.abs(MEAN[p]-MEAN[q]) + Math.abs(MEAN[p+1]-MEAN[q+1]) + Math.abs(MEAN[p+2]-MEAN[q+2]); if (e < 24) c += 1 - e / 24; } return n ? c / n : 0; };
@@ -100,11 +103,12 @@ export const Tracker = (() => {
   function part(f, a) { // sample points with that side turned
     const c = TP[f]; if (c.a === a && c.n) return c; const M = twist(f, a); c.a = a; c.M = M; c.n = N.map(n => mv(M, n)); c.on = c.on || Uint8Array.from({ length: 54 }, (_, k) => LAYER[f].includes(k) ? 1 : 0);
     for (const s of LAYER[f]) for (let k = 0; k < 9; k++) { const i = (s * 9 + k) * 3, x = PTS[i], y = PTS[i+1], z = PTS[i+2]; c.p[i] = M[0]*x + M[1]*y + M[2]*z; c.p[i+1] = M[3]*x + M[4]*y + M[5]*z; c.p[i+2] = M[6]*x + M[7]*y + M[8]*z; }
-    c.rim = RIM.map(e => inL(f, e.a) ? { f: e.f, g: e.g, L: 1, a: mv(M, e.a), b: mv(M, e.b) } : e); return c;
+    c.rim = RIM.map(e => inL(f, e.a) ? { f: e.f, g: e.g, L: 1, a: mv(M, e.a), b: mv(M, e.b), c: mv(M, e.c) } : e); return c;
   }
   function score(fr, P, known, out) {
-    const { d, w, h, foc } = fr, R = P.R, tx = P.t[0], ty = P.t[1], tz = P.t[2], cx = w / 2, cy = h / 2, refs = fr.refs;
+    const { d, w, h, foc } = fr, R = P.R, tx = P.t[0], ty = P.t[1], tz = P.t[2], cx = w / 2, cy = h / 2;
     let E = 0, W = 0, D = 0, DW = 0, V = 0; const vis = [0,0,0,0,0,0], T = P.L >= 0 && P.a ? part(P.L, P.a) : null, PT = T ? T.p : PTS, rims = T ? T.rim : RIM, vl = T ? [0,0,0,0,0,0] : vis;
+    const pr = p => { const Z = R[6]*p[0] + R[7]*p[1] + R[8]*p[2] + tz, u = cx + foc * (R[0]*p[0] + R[1]*p[1] + R[2]*p[2] + tx) / Z | 0, v = cy + foc * (R[3]*p[0] + R[4]*p[1] + R[5]*p[2] + ty) / Z | 0; if (u < 0 || v < 0 || u >= w || v >= h) return -1; const o = (v * w + u) * 4; return ((d[o] >> 3) << 10 | (d[o+1] >> 3) << 5 | d[o+2] >> 3) * 3; };
     for (let f = 0; f < 6; f++) {
       const n = N[f], nx = R[0]*n[0] + R[1]*n[1] + R[2]*n[2], ny = R[3]*n[0] + R[4]*n[1] + R[5]*n[2], nz = R[6]*n[0] + R[7]*n[1] + R[8]*n[2];
       const px = tx + nx * 1.5, py = ty + ny * 1.5, pz = tz + nz * 1.5;
@@ -136,20 +140,34 @@ export const Tracker = (() => {
         E += wt * cost; W += wt; if (cost < 18) V += wt * (1 - cost / 18);
         if (out) { const md = q => { const a = []; for (let k = 0; k < 9; k++) if (buf[k*3] !== 1e3) a.push(RAW[ix[k]*3+q]); return a.sort((x, y) => x - y)[a.length >> 1]; }; out.push({ s, c: [md(0), md(1), md(2)], dev, near, vis: c }); }
       }
-      // on a scrambled cube most neighbours differ; inside one sticker, or on a wall, none do
-      if (!known) for (const [i, j] of PAIRS) { const p = (f * 9 + i) * 3, q = (f * 9 + j) * 3, wt = Math.min(1, vis[f] * 2); DW += wt; if (MEAN[p] === 1e3 || MEAN[q] === 1e3) continue; const x = MEAN[p]-MEAN[q], y = MEAN[p+1]-MEAN[q+1], z = MEAN[p+2]-MEAN[q+2]; D += wt * Math.min(30, Math.sqrt(x*x + y*y + z*z)); }
+      // Most neighbours on a scrambled cube differ. On a solved one none do, but it is dark where they meet; inside one sticker, or on a wall, it is not.
+      if (!known) {
+        const wt = Math.min(1, vis[f] * 2);
+        for (let c = 0; c < 4; c++) { let m = 1e9; for (const p of CROSS[f][c]) { const l = pr(p); if (l >= 0 && LUT[l] < m) m = LUT[l]; } GAP[c] = m; }
+        for (let k = 0; k < 12; k++) {
+          const p = (f * 9 + PAIRS[k][0]) * 3, q = (f * 9 + PAIRS[k][1]) * 3; DW += wt; if (MEAN[p] === 1e3 || MEAN[q] === 1e3) continue;
+          const x = MEAN[p]-MEAN[q], y = MEAN[p+1]-MEAN[q+1], z = MEAN[p+2]-MEAN[q+2], lit = Math.max(1, Math.min(MEAN[p], MEAN[q])); let g = 0;
+          for (const c of TOUCH[k]) g += Math.min(1, Math.max(0, (.95 - GAP[c] / lit) / .2));
+          D += wt * Math.max(SEAM * g / TOUCH[k].length, Math.min(30, Math.sqrt(x*x + y*y + z*z)));
+        }
+      }
     }
-    let r = 0, rn = 0, on = 0;
+    if (!W) return 99;
+    let r = 0, rn = 0, on = 0, bleed = 0, cut = 0;
     for (const e of rims) {
-      const vs = e.L ? vl : vis; if (vs[e.f] < .15 || vs[e.g] > 0) continue; // only the outline
-      const pr = p => { const Z = R[6]*p[0] + R[7]*p[1] + R[8]*p[2] + tz, u = cx + foc * (R[0]*p[0] + R[1]*p[1] + R[2]*p[2] + tx) / Z | 0, v = cy + foc * (R[3]*p[0] + R[4]*p[1] + R[5]*p[2] + ty) / Z | 0; if (u < 0 || v < 0 || u >= w || v >= h) return -1; const o = (v * w + u) * 4; return ((d[o] >> 3) << 10 | (d[o+1] >> 3) << 5 | d[o+2] >> 3) * 3; };
-      const i = pr(e.a), j = pr(e.b); rn++; if (i < 0 || j < 0) continue;
-      const x = LUT[i]-LUT[j], y = LUT[i+1]-LUT[j+1], z = LUT[i+2]-LUT[j+2]; r += Math.min(30, Math.sqrt(x*x + y*y + z*z)); if (known && VIVID[j / 3]) on++;
+      const vs = e.L ? vl : vis, fc = vs[e.f]; if (fc < .15 || vs[e.g] > 0) continue; // only the outline
+      // a side seen at a slant is squeezed, so step further out to get clear of its edge, and trust what is there less
+      const wt = Math.min(1, fc * 2), i = pr(e.a), j = pr(fc < SLANT ? e.c : e.b); rn += wt; if (i < 0 || j < 0) continue;
+      const x = LUT[i]-LUT[j], y = LUT[i+1]-LUT[j+1], z = LUT[i+2]-LUT[j+2], g = Math.sqrt(x*x + y*y + z*z); r += wt * Math.min(30, g);
+      bleed += wt * Math.max(0, 1 - g / ALIKE); // the same colour carries on past the edge, so this is a small box inside a plain side
+      if (known && VIVID[j / 3]) on += wt;
+      else if (g > ALIKE && !SKIN[j / 3]) cut += wt * Math.max(0, 1 - NEAR[j / 3] / 10); // another sticker colour right outside means a side of the cube was left out
     }
-    return W ? E / W - .4 * r / Math.max(1, rn) + 12 + SIDES * Math.max(0, 1.7 - V / 9) + (known ? 0 : (fr.plain ? 0 : DIF * (22 - D / DW)) + 16 * clash(f => vis[f] >= .1)) + (known ? PAST * on / Math.max(1, rn) : 0) + (T ? .9 * Math.abs(Math.sin(2 * P.a)) : 0) : 99;
+    rn = Math.max(1, rn);
+    return E / W - .4 * r / rn + 12 + SIDES * Math.max(0, 1.7 - V / 9) + (BLEED * bleed + CUT * cut) / rn + (known ? PAST * on / rn : (fr.plain ? 0 : DIF * (22 - D / DW)) + 16 * clash(f => vis[f] >= .1)) + (T ? .9 * Math.abs(Math.sin(2 * P.a)) : 0);
   }
 
-  const DIF = .45, SIDES = 5, DARK = 3, PAST = 9; // a pose that accounts for more of the cube beats one that fits a single side
+  const DIF = .45, SIDES = 5, DARK = 3, PAST = 9, SEAM = 26, BLEED = 10, ALIKE = 9, CUT = 5, SLANT = .4; // a pose that accounts for more of the cube beats one that fits a single side
   /* ---------- quick first look ----------
      Four points near the middle of each sticker, for orientations worked out in
      advance. Forgiving of small misalignment, and many times cheaper. */
@@ -203,6 +221,129 @@ export const Tracker = (() => {
     }
     return P.L === undefined ? { R: cur.R, t: cur.t, e: best } : { R: cur.R, t: cur.t, L: P.L, a: cur.a || 0, free: P.free, e: best };
   }
+
+  /* ---------- lines ----------
+     How sharply the picture changes at each pixel, 0 to 1, and how well a cube's own
+     lines lie on that. Colours alone cannot place a side that is all one colour. */
+  const CELL = 4, SHARP = Float32Array.from({ length: 11533 }, (_, i) => Math.min(1, Math.max(0, Math.sqrt(i) / 31 - .04) / .25));
+  let drawn = { fr: null, w: 0, h: 0 };
+  function edges(fr) {
+    if (drawn.fr === fr) return drawn;
+    const { d, w, h } = fr; if (drawn.w !== w || drawn.h !== h) drawn = { w, h, px: new Uint8Array(w * h * 3), fine: new Float32Array(w * h), wide: new Float32Array(w * h), sum: new Float32Array(w) };
+    const { px, fine, wide, sum } = drawn, D = [3, w * 3, w * 3 + 3, w * 3 - 3]; drawn.fr = fr; drawn.rough = drawn.faint = null;
+    for (let i = 0, o = 0; i < px.length; i += 3, o += 4) { px[i] = d[o] >> 3; px[i+1] = d[o+1] >> 3; px[i+2] = d[o+2] >> 3; }
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = (y * w + x) * 3, r = px[i] * 2, g = px[i+1] * 2, b = px[i+2] * 2; let m = 0;
+      for (let k = 0; k < 4; k++) {
+        const p = i + D[k], q = i - D[k], r0 = px[p], g0 = px[p+1], b0 = px[p+2], r1 = px[q], g1 = px[q+1], b1 = px[q+2];
+        const e = (r0-r1)*(r0-r1) + (g0-g1)*(g0-g1) + (b0-b1)*(b0-b1), l = (r0+r1-r)*(r0+r1-r) + (g0+g1-g)*(g0+g1-g) + (b0+b1-b)*(b0+b1-b);
+        if (e > m) m = e; if (l > m) m = l;
+      }
+      fine[y * w + x] = SHARP[m];
+    }
+    for (let y = 2; y < h - 2; y++) {
+      const o = y * w; for (let x = 0; x < w; x++) sum[x] = fine[o + x - w] + fine[o + x] + fine[o + x + w];
+      for (let x = 2; x < w - 2; x++) wide[o + x] = (sum[x-1] + sum[x] + sum[x+1]) / 9;
+    }
+    return drawn;
+  }
+  function soften(e, passes) { // a quarter of the size and blurred, for boxes that are only about right. Its outermost ring is empty
+    const W = e.w / CELL | 0, H = e.h / CELL | 0; let top = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let m = 0; for (let j = 0; j < CELL; j++) for (let i = 0; i < CELL; i++) m = Math.max(m, e.fine[(y * CELL + j) * e.w + x * CELL + i]); top[y * W + x] = m; }
+    while (passes--) { const o = top.slice(); for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { let s = 0; for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) s += top[(y + j) * W + x + i] * (2 - Math.abs(i)) * (2 - Math.abs(j)); o[y * W + x] = s / 16; } top = o; }
+    for (let y = 0; y < H; y++) top[y * W] = top[y * W + W - 1] = 0;
+    top.fill(0, 0, W); top.fill(0, (H - 1) * W); return top;
+  }
+  const rough = fr => { const e = edges(fr); return e.rough ||= soften(e, 1); }, faint = fr => { const e = edges(fr); return e.faint ||= soften(e, 3); };
+  const facing = (P, f) => { const n = mv(P.R, N[f]), x = n[0] * 1.5 + P.t[0], y = n[1] * 1.5 + P.t[1], z = n[2] * 1.5 + P.t[2]; return -(n[0]*x + n[1]*y + n[2]*z) / Math.hypot(x, y, z); };
+  const ON = [], FLAT = [];
+  for (let k = -7; k < 8; k++) for (const l of [-1.5, -.5, .5, 1.5]) ON.push(l, k / 5, k / 5, l);
+  for (const a of [-1.25, -1, -.75, -.25, 0, .25, .75, 1, 1.25]) for (const b of [-1.25, -1, -.75, -.25, 0, .25, .75, 1, 1.25]) FLAT.push(a, b);
+  function lines(fr, P, broad) { // the box's lines on the picture's edges, and its stickers between them. Higher is better
+    const { w, h, foc } = fr, map = broad ? edges(fr).wide : edges(fr).fine, cx = w / 2, cy = h / 2; let sum = 0, W = 0;
+    for (let f = 0; f < 6; f++) {
+      const vis = facing(P, f); if (vis <= .08) continue;
+      const n = mv(P.R, N[f]), a = mv(P.R, A[f]), b = mv(P.R, B[f]), x = P.t[0] + n[0] * 1.5, y = P.t[1] + n[1] * 1.5, z = P.t[2] + n[2] * 1.5, wt = Math.min(1, vis * 2);
+      const add = l => { let s = 0; for (let i = 0; i < l.length; i += 2) { const p = l[i], q = l[i+1], Z = foc / (z + a[2]*p + b[2]*q), u = cx + (x + a[0]*p + b[0]*q) * Z, v = cy + (y + a[1]*p + b[1]*q) * Z; if (u > 0 && v > 0 && u < w && v < h) s += map[(v | 0) * w + (u | 0)]; } return s; };
+      sum += wt * (add(ON) / 60 - add(FLAT) / 81); W += wt;
+    }
+    return W ? sum / W : -9;
+  }
+  function climb(P, step, rounds, val) { // to the best place nearby. The step halves every round
+    let p = { R: P.R, t: P.t };
+    for (let k = 0; k < rounds; k++, step /= 2) {
+      let best = val(p, k);
+      for (let i = 0; i < 4; i++) {
+        let moved = false;
+        for (let a = 0; a < 10; a++) for (const g of [step, -step]) {
+          let R = p.R, t = p.t;
+          if (a < 3) { const v = [0,0,0]; v[a] = g; R = mm(rot(...v), R); }
+          else if (a < 5) { t = t.slice(); t[a - 3] += g * 1.6; }
+          else { t = t.map(x => x * (1 + g * .4)); if (a > 5) t[a < 8 ? 0 : 1] += (a % 2 ? -.6 : .6) * g; } // bigger or smaller, with one edge staying where it is
+          const q = { R, t }, e = val(q, k); if (e > best + 1e-6) { best = e; p = q; moved = true; break; }
+        }
+        if (!moved) break;
+      }
+    }
+    return p;
+  }
+  // colours and lines together: how little this looks like a cube in exactly this place
+  const doubt = (fr, P) => P.e - 20 * lines(fr, P);
+  function snap(fr, P, known, step = .045, rounds = 5) { // on to the picture's own edges
+    const p = climb(P, step, rounds, (q, k) => lines(fr, q, k < 2) - .04 * score(fr, q, known)); return { ...p, e: score(fr, p, known) };
+  }
+  function pull(fr, P) { // a rough box drawn towards the picture's edges, for choosing between many
+    const p = climb(P, .12, 4, q => lines(fr, q, true) - .02 * score(fr, q, null)); return { ...p, e: score(fr, p, null) };
+  }
+  // tip a box each way and keep the best, for one that sits on a side of the cube but has missed the side next to it
+  function rock(fr, P, known) {
+    const l = []; for (const a of [.25, -.25, .5, -.5]) for (let x = 0; x < 3; x++) { const v = [0,0,0]; v[x] = a; const R = mm(rot(...v), P.R);
+      for (const [i, j] of [[0, 0], [.5, 0], [-.5, 0], [0, .5], [0, -.5]]) { const p = { R, t: [P.t[0] + i, P.t[1] + j, P.t[2]] }; l.push({ ...p, v: score(fr, p, known) - 20 * lines(fr, p, true) }); } }
+    let best = P, least = doubt(fr, P); for (const p of l.sort((a, b) => a.v - b.v).slice(0, 4)) { const q = snap(fr, p, known, .12, 6), d = doubt(fr, q); if (d < least) { best = q; least = d; } }
+    return best;
+  }
+  // points on the lines and inside the stickers of one quick look, each with a weight
+  const SKETCH = QUICK.map(q => {
+    const l = [], all = q.fs.reduce((s, x) => s + x.w, 0);
+    for (const { f, w } of q.fs) {
+      for (const t of [-1.25, -.75, -.25, .25, .75, 1.25]) for (const k of [-1.5, -.5, .5, 1.5]) l.push([...mv(q.R, at(f, k, t)), w / 48 / all, 0], [...mv(q.R, at(f, t, k)), w / 48 / all, 0]);
+      for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) l.push([...mv(q.R, at(f, a, b)), 0, w / 9 / all]);
+    }
+    return l;
+  });
+  // the same at one distance, with everything worked out but where the cube is
+  function sheet(sk, z, foc, less) { const o = new Float32Array(sk.length * 4); sk.forEach(([x, y, d, on, off], i) => { const f = foc / (d + z); o.set([x * f, y * f, f, on - less * off], i * 4); }); return o; }
+  function lay(o, map, W, H, tx, ty) {
+    const cx = W / 2, cy = H / 2; let s = 0;
+    for (let i = 0; i < o.length; i += 4) { const f = o[i+2], u = o[i] + cx + f * tx, v = o[i+1] + cy + f * ty; if (u > 0 && v > 0 && u < W && v < H) s += map[(v | 0) * W + (u | 0)] * o[i+3]; }
+    return s;
+  }
+  /* Slides the cube's pattern of lines over the whole picture at every size. Only the place and
+     size are kept, so each pattern is drawn once per size, as seen dead ahead, and moved by whole cells. */
+  function sweep(fr, max, roi) {
+    const { w, h, foc } = fr, src = faint(fr), W = w / CELL | 0, H = h / CELL | 0, M = Math.min(w, h), ids = QUICK.flatMap((q, i) => q.slow ? [] : [i]), out = [];
+    const lo = roi ? Math.max(M * .16, roi.min || 0) : M * .2, hi = Math.min(M, roi?.max || M), [x0, y0, x1, y1] = roi ? [roi.x0, roi.y0, roi.x1, roi.y1] : [0, 0, w, h];
+    let map = null, pad = 0, row = 0;
+    for (let z = foc * 4.6 / hi + .8; z < foc * 4.6 / lo + .8; z *= Math.exp(.14)) {
+      const f = foc / CELL, px = foc / z * .5, r = foc / z * 1.3;
+      if (!map) { // the first size is the biggest, so an empty margin wide enough for it saves checking the bounds of every point
+        for (const i of ids) for (const [x, y, d] of SKETCH[i]) pad = Math.max(pad, Math.ceil(Math.max(Math.abs(x), Math.abs(y)) * f / (d + z)) + 1);
+        row = W + pad * 2; map = new Float32Array(row * (H + pad * 2)); for (let y = 0; y < H; y++) map.set(src.subarray(y * W, y * W + W), (y + pad) * row + pad);
+      }
+      const l = ids.map(i => ({ o: Int32Array.from(SKETCH[i], ([x, y, d]) => Math.floor(y * f / (d + z) + .5) * row + Math.floor(x * f / (d + z) + .5)), k: QUICK[i].fs.map(s => s.w), all: QUICK[i].fs.reduce((s, x) => s + x.w, 0) }));
+      for (let y = Math.max(y0, r); y <= Math.min(y1, h - r); y += px) for (let x = Math.max(x0, r); x <= Math.min(x1, w - r); x += px) {
+        const X = x / CELL | 0, Y = y / CELL | 0, base = (Y + pad) * row + X + pad; let v = -1e9;
+        for (const { o, k, all } of l) {
+          let e = 0, i = 0;
+          for (let s = 0; s < k.length; s++) { let on = 0, off = 0; for (const n = i + 48; i < n; i++) on += map[base + o[i]]; for (const n = i + 9; i < n; i++) off += map[base + o[i]]; e += k[s] * (on / 48 - .8 * off / 9); }
+          if (e > v * all) v = e / all;
+        }
+        out.push({ x: (X + .5) * CELL, y: (Y + .5) * CELL, s: foc * 4.6 / Math.max(2, z - .8), v: v / Math.sqrt(z) });
+      }
+    }
+    const keep = []; for (const o of out.sort((a, b) => b.v - a.v)) { if (keep.every(k => Math.hypot(k.x - o.x, k.y - o.y) > .25 * Math.min(k.s, o.s) || Math.abs(Math.log(k.s / o.s)) > .25)) keep.push(o); if (keep.length >= max) break; }
+    return keep;
+  }
   let turn = 0;
   const cfg = { STEP: .32, RAD: 3, SPAN: [5.1, 4.6, 4.1], KEEP: 5, FIRST: 24, BIG: 14, BIG2: 6, CUT: 3, Z: .09, NR: 6 };
   /* Where could a cube be? Slides squares of many sizes over the picture and
@@ -235,26 +376,32 @@ export const Tracker = (() => {
   // roi: only look here. {x,y,s} is a known spot and size, {x0,y0,x1,y1} an area to search
   function detect(fr, known, roi, list) {
     fr.plain = !!known && known.every(Boolean);
-    const { w, h, foc } = fr, pool = [], all = roi && roi.s ? [roi] : regions(fr, roi, roi ? 5 : 11, fr.plain), R0 = roi ? all : all.filter((_, i) => i < 3 || (i - 3 >> 1) === turn % 4);
-    fr.regions = all; if (!R0.length) return null;
-    const { STEP, RAD, SPAN, KEEP, FIRST, BIG, BIG2 } = cfg, wide = turn++ % 4 === 3; // every third look tries steeper tilts
+    // unless a list is asked for, search by the picture's edges, and let every third look be for a solved cube, not a scrambled one
+    const { w, h, foc } = fr, pool = [], near = roi && roi.s, looks = turn++, flat = !list && looks % 3 === 1, n0 = list ? looks : flat ? looks / 3 | 0 : looks - ((looks + 1) / 3 | 0);
+    let all = near ? [roi] : regions(fr, roi, roi ? 5 : 11, fr.plain || flat), R0 = (roi ? all : all.filter((_, i) => i < 3 || (i - 3 >> 1) === n0 % 4)).map(b => [b, cfg.SPAN]);
+    // the five likeliest places every time, and five of the rest in turn
+    if (!list && !near) { all = sweep(fr, 40, roi); R0 = [...all.filter((_, i) => i < 5 || ((i - 5) / 5 | 0) === looks % 7).map(b => [b, [4.9, 4.4]]), ...R0.slice(0, 3)]; }
+    fr.regions = all; if (!R0.length) return list ? [] : null;
+    const { STEP, RAD, KEEP, FIRST, BIG, BIG2 } = cfg, wide = n0 % 4 === 3; // every fourth look tries steeper tilts
     // positions to try: a lattice through every region, each spot visited once.
     // The best few are kept at every size, since small patches flatter easily.
     const seen = new Set(), size = new Map(), jit = k => (turn * k) % 1; // the grid shifts a little on every look
-    const jx = jit(.618), jy = jit(.755), jz = jit(.439);
-    for (const b of R0) for (const sp of SPAN) {
+    const jx = jit(.618), jy = jit(.755), jz = jit(.439), map = list ? null : rough(fr), W = w / CELL | 0, H = h / CELL | 0, sheets = new Map();
+    for (const [b, spans] of R0) for (const sp of spans) {
       const zi = Math.round(Math.log(foc * sp / b.s + .8) / cfg.Z), z = Math.exp((zi + jz - .5) * cfg.Z), px = foc / z * STEP;
       const X = Math.round((b.x - w / 2) / px), Y = Math.round((b.y - h / 2) / px);
-      let top = size.get(zi); if (!top) size.set(zi, top = []);
+      let top = size.get(zi); if (!top) { size.set(zi, top = []); if (map) sheets.set(zi, QUICK.flatMap((q, i) => q.slow === wide ? [{ q, o: sheet(SKETCH[i], z, foc / CELL, .5) }] : [])); }
+      const laid = sheets.get(zi);
       for (let i = -RAD; i <= RAD; i++) for (let j = -RAD; j <= RAD; j++) {
         const key = zi * 1e6 + (X + i + 500) * 1e3 + Y + j; if (seen.has(key)) continue; seen.add(key);
         const x = (X + i + jx - .5) * STEP, y = (Y + j + jy - .5) * STEP; let be = 1e9, bq = null;
-        for (const q of QUICK) { if (q.slow !== wide) continue; const e = quick(fr, q, x, y, z, Math.min(be, top.length < KEEP ? 1e9 : top[top.length - 1].e)); if (e < be) { be = e; bq = q; } }
+        if (laid) for (const { q, o } of laid) { const e = -200 * lay(o, map, W, H, x, y); if (e < be) { be = e; bq = q; } }
+        else for (const q of QUICK) { if (q.slow !== wide) continue; const e = quick(fr, q, x, y, z, Math.min(be, top.length < KEEP ? 1e9 : top[top.length - 1].e)); if (e < be) { be = e; bq = q; } }
         if (bq && (top.length < KEEP || be < top[top.length - 1].e)) { top.push({ R: bq.R, t: [x, y, z], e: be }); top.sort((a, b) => a.e - b.e); if (top.length > KEEP) top.pop(); }
       }
     }
     for (const [zi, top] of size) for (const p of top) pool.push({ ...p, e: p.e + BIG * zi * cfg.Z });
-    const one = pool.sort((a, b) => a.e - b.e).slice(0, FIRST).map(p => refine(fr, p, null, 2, 3)).map(p => ({ ...p, v: p.e + BIG2 * Math.log(p.t[2]) })).sort((a, b) => a.v - b.v).slice(0, known || list ? 10 : 4);
+    const one = pool.sort((a, b) => a.e - b.e).slice(0, FIRST).map(p => refine(fr, p, null, 2, 3)).map(p => list ? p : pull(fr, p)).map(p => ({ ...p, v: p.e + BIG2 * Math.log(p.t[2]) - (list ? 0 : 20 * lines(fr, p, true)) })).sort((a, b) => a.v - b.v).slice(0, known || list ? 10 : 4);
     if (!one.length) return list ? [] : null;
     if (list) { fr.plain = false; return one; }
     if (known) { // colours already known: judge every candidate, every way round, by those
@@ -262,7 +409,7 @@ export const Tracker = (() => {
       for (const p of one) for (const q of SPINS) { const P = { R: mm(p.R, q.m), t: p.t }; c.push({ ...P, v: score(fr, P, known) + part * p.v }); }
       return c.sort((a, b) => a.v - b.v).slice(0, 4).map(p => ({ v0: p.v, ...refine(fr, p, known) })).sort((a, b) => part ? a.v0 - b.v0 : a.e - b.e)[0];
     }
-    let best = null; for (const p of one) { const r = refine(fr, p, null, .8, 5); r.v = r.e + BIG2 * Math.log(r.t[2]); if (!best || r.v < best.v) best = r; }
+    let best = null; for (const p of one) { const r = snap(fr, refine(fr, p, null, .8, 5), null, .09, 6); r.v = doubt(fr, r) + BIG2 * Math.log(r.t[2]); if (!best || r.v < best.v) best = r; }
     return best;
   }
   // for each way round: which sticker sits where (the reverse of `to`)
@@ -326,17 +473,19 @@ export const Tracker = (() => {
   }
   /* ---------- live scan: one of these per scan ---------- */
   function scanner() {
-    const S = { P: null, vel: null, known: Array(54).fill(null), votes: Array.from({ length: 54 }, () => new Float32Array(6)), n: new Int32Array(54), refs: REF0.map(r => r.slice()), named: false, bad: 0, good: 0, age: 0, e: 99, seen: null, away: false, want: false, offer: null, age2: 0, floor: 14, poor: 0, lock: new Int8Array(54).fill(-1), rival: new Uint8Array(54), clash: 0, tick: 0, trust: false };
+    const S = { P: null, vel: null, known: Array(54).fill(null), votes: Array.from({ length: 54 }, () => new Float32Array(6)), n: new Int32Array(54), refs: REF0.map(r => r.slice()), named: false, bad: 0, good: 0, age: 0, e: 99, away: false, want: false, offer: null, expects: null, age2: 0, floor: 14, poor: 0, lock: new Int8Array(54).fill(-1), rival: new Uint8Array(54), clash: 0, tick: 0, trust: false, off: 0, doubt: 99, usual: 0, lost: 0, looks: new Int8Array(54).fill(-1), runs: new Int32Array(54) };
+    // good enough to believe, good enough to draw, probably slipped, and time to look elsewhere
+    const SURE = -8, SHOWN = -4, SLIPPED = 5, ASTRAY = 8;
     const far = (c, k) => hueFar(c, k, S.refs[k]);
     /* Red, orange and yellow sit side by side and all slide towards red as they get
        darker, so the lines between them depend on brightness, and on this cube's own
        red and orange centres once those have been seen. */
     const deg = c => Math.atan2(c[2], c[1]) * 57.3;
     const strong = s => { const k = S.known[s]; return !!k && Math.hypot(k[1], k[2]) > 2.3 * k[0]; };
-    const cls = c => {
+    const cls = (c, learned = true) => {
       const C = Math.hypot(c[1], c[2]), h = deg(c);
       if (C > 24 && h > 12 && h < 116) {
-        const cr = S.named && lean(13, .7, .3, 3) === 1 && strong(13) && S.known[13], co = S.named && lean(40, .7, .3, 3) === 4 && strong(40) && S.known[40];
+        const cr = learned && S.named && lean(13, .7, .3, 3) === 1 && strong(13) && S.known[13], co = learned && S.named && lean(40, .7, .3, 3) === 4 && strong(40) && S.known[40];
         let ro = Math.min(44.5, 34 + .55 * c[0]); if (cr && co) ro = (deg(cr) + deg(co)) / 2; else if (cr) ro = Math.max(38, Math.min(46, deg(cr) + 8)); else if (co) ro = Math.max(38, Math.min(46, deg(co) - 6));
         const oy = Math.max(ro + 8, 44 + 1.1 * c[0]), b = h < ro ? 1 : h < oy ? 4 : 3;
         const pale = b === 3 ? 0 : Math.max(0, 2.15 - C / Math.max(5, c[0])) * 22; // skin: right hue, too weak for how bright it is
@@ -349,6 +498,15 @@ export const Tracker = (() => {
     const lean = (s, share, least, n) => { const v = S.votes[s]; let t = 0, b = 0; for (let k = 0; k < 6; k++) { t += v[k]; if (v[k] > v[b]) b = k; } return S.n[s] >= n && t > least && v[b] > share * t ? b : -1; };
     const centre = f => lean(f * 9 + 4, .88, 1, 8);
     const sure = s => S.lock[s] >= 0 ? S.lock[s] : s % 9 === 4 ? centre(s / 9 | 0) : -1;
+    /* What each sticker in view looks like now, and for how many looks in a row. Only for
+       showing: a lone side can be named this way before anything says which way round it is. */
+    const blank = () => { S.looks.fill(-1); S.runs.fill(0); };
+    const glimpse = s => S.runs[s] >= 3 ? S.looks[s] : -1;
+    const showing = s => { const c = S.named && S.trust ? sure(s) : -1; return c >= 0 ? c : glimpse(s); };
+    function look(o) { // one look has no votes behind it, so it has to be close to a colour, and red or orange by both the usual line and this cube's own
+      if (o.vis < .3 || o.dev > (o.s % 9 === 4 ? 20 : 8)) return; const [c, d, m] = cls(o.c);
+      if (d > 8 || m < 3 || cls(o.c, false)[0] !== c) return; S.runs[o.s] = S.looks[o.s] === c ? S.runs[o.s] + 1 : 1; S.looks[o.s] = c;
+    }
     function settle1(s, c) {
       const f = s / 9 | 0; if (!S.named || s % 9 === 4) return;
       if (S.lock[s] < 0) { if (lean(f * 9 + 4, .8, .5, 4) === f) S.lock[s] = lean(s, .85, .6, 5); return; }
@@ -368,7 +526,7 @@ export const Tracker = (() => {
       for (const q of SPINS) if (cs.every((c, f) => c < 0 || q.to[f * 9 + 4] === c * 9 + 4)) { hit = q; many++; }
       if (!hit) { reset(); return; } if (many > 1) return;
       const mv54 = a => { const b = a.slice(); a.forEach((x, s) => b[hit.to[s]] = x); return b; };
-      S.known = mv54(S.known); S.votes = mv54(S.votes); S.n = mv54(S.n); S.P = { ...S.P, R: mm(S.P.R, tr(hit.m)) }; S.named = true;
+      S.known = mv54(S.known); S.votes = mv54(S.votes); S.n = mv54(S.n); S.looks = mv54(S.looks); S.runs = mv54(S.runs); S.P = { ...S.P, R: mm(S.P.R, tr(hit.m)) }; S.named = true;
     }
     function reset() { S.P = null; S.vel = null; S.known.fill(null); S.votes.forEach(v => v.fill(0)); S.n.fill(0); S.named = false; S.bad = 0; S.good = 0; S.age2 = 0; S.floor = 14; S.poor = 0; S.lock.fill(-1); S.rival.fill(0); S.clash = 0; }
     /* Do the centres on show belong to the sides this pose says they do? -1 no, 0 cannot tell,
@@ -387,56 +545,77 @@ export const Tracker = (() => {
       const l = SPINS.map(q => { const p = { R: mm(P.R, q.m), t: P.t }; return { ...p, e: score(fr, p, K) }; }).sort((a, b) => a.e - b.e).slice(0, 8).map(p => ({ ...p, a: agree(fr, p) })), c = l.find(p => p.a === 2) || l.find(p => p.a === 1);
       return c ? refine(fr, c, K, .5, 4) : null;
     }
-    // read: collect colours too (off while someone is turning layers)
-    function push(fr, read = true) {
+    // the same box, the way round that is closest to where the cube was
+    const nearest = (P, last) => { const l = tr(last.R), a = R => Math.hypot(...rvec(mm(R, l))); return { ...P, R: SPINS.map(q => mm(P.R, q.m)).reduce((b, R) => a(R) < a(b) ? R : b) }; };
+    function read(o) {
+      const mid = o.s % 9 === 4, side = o.s / 9 | 0; if (o.vis < .3 || o.dev > (mid ? 20 : 8)) return;
+      let [c, d, m] = cls(o.c);
+      // the cube is pinned down, so a red-or-orange centre is simply the side's own colour: learn its shade from it
+      if (mid && S.named && c !== side && (c === 1 || c === 4) && (side === 1 || side === 4)) { c = side; d = Math.min(d, 6); m = 6; }
+      if (d > (c ? 13 : 19) || m < 2) return; // skin and shadows land further out
+      const q = Math.exp(-((c ? d : d * .6) ** 2) / 40); // a close match counts far more than a vague one
+      for (let k = 0; k < 6; k++) S.votes[o.s][k] *= 1 - .06 * q;
+      S.votes[o.s][c] += Math.min(2, m / 10) * o.vis * q; S.n[o.s]++;
+      settle1(o.s, c);
+      if (S.lock[o.s] === c || (S.lock[o.s] < 0 && lean(o.s, .7, 0, 1) === c)) { const K = S.known[o.s]; S.known[o.s] = K ? K.map((x, i) => x + (o.c[i] - x) * .15) : o.c.slice(); }
+    }
+    function push(fr) {
       fr.refs = S.refs; const EK = S.known.map(c => c && even(c)); if (S.named) for (let f = 0; f < 6; f++) if (!EK[f * 9 + 4]) EK[f * 9 + 4] = even(REF0[f]); // centres are never in doubt
       const k = S.named || S.good > 4 ? EK : null; let p = null;
-      S.want = false;
+      S.want = false; S.expects = S.named ? EK : null;
       if (S.P) {
-        p = follow(fr, S.P, S.vel, k);
+        p = follow(fr, S.P, S.vel, k); if (p.e < 22) p = snap(fr, p, k);
         if (k && p.e > 17 && S.age++ % 3 === 0) { const q = turnRight(fr, detect(fr, k, spot(fr, S.P)), k); if (q && q.e < p.e - 3) { p = q; S.vel = null; } }
-        S.floor = Math.min((S.floor || 14) * 1.002, Math.max(2, p.e)); S.poor = p.e > S.floor + 3.5 ? S.poor + 1 : 0;
-        S.tick++; { // the full detector keeps checking in the background, more often if the fit is poor
-          let q = null, every = S.poor > 6 ? 8 : S.named ? 30 : 10;
-          if (S.away) { S.want = S.tick % every === 0 || S.poor > 6; if (S.offer) { q = turnRight(fr, refine(fr, S.offer, k, 1.5, 5), k); S.offer = null; } } else if (S.tick % every === 0) q = turnRight(fr, detect(fr, k), k);
-          if (q && q.e < p.e - 1) { const far = Math.hypot(...rvec(mm(q.R, tr(p.R)))) > .25 || Math.abs(q.t[2] / p.t[2] - 1) > .15; if (far && !S.named) { const v = S.votes; v.forEach(x => x.fill(0)); S.n.fill(0); S.known.fill(null); } p = q; S.vel = null; S.poor = 0; if (far) { S.floor = Math.max(2, q.e); S.trust = false; } }
+        const d0 = doubt(fr, p);
+        if (d0 > S.usual + SLIPPED && S.tick % 3 === 0) { const q = rock(fr, p, k); if (doubt(fr, q) < d0 - 2) { p = q; S.vel = null; } }
+        S.floor = Math.min(S.floor * 1.002, Math.max(2, p.e)); S.poor = p.e > S.floor + 3.5 ? S.poor + 1 : 0; S.tick++;
+        // the full search keeps checking in the background, more often if the fit is poor
+        const every = S.poor > 6 ? 8 : S.named ? 30 : 10; let q = null;
+        if (S.away) {
+          S.want = S.tick % every === 0 || S.poor > 6 || S.lost > 0 || S.doubt > Math.min(SHOWN, S.usual + ASTRAY);
+          if (S.offer) { q = turnRight(fr, refine(fr, S.offer, k, 1.5, 5), k); S.offer = null; if (q && !S.named) q = nearest(q, S.P); }
+        } else if (S.tick % every === 0) q = turnRight(fr, detect(fr, k), k);
+        if (q && doubt(fr, q) < doubt(fr, p) - 2) {
+          const spun = Math.hypot(...rvec(mm(q.R, tr(p.R)))), resized = Math.abs(q.t[2] / p.t[2] - 1) > .15, far = spun > .25 || resized;
+          if (far) blank();
+          if ((resized || spun > .6) && !S.named) { S.votes.forEach(x => x.fill(0)); S.n.fill(0); S.known.fill(null); }
+          p = q; S.vel = null; S.poor = 0; if (far) { S.floor = Math.max(2, q.e); S.trust = false; }
         }
+        const d = doubt(fr, p);
         if (p.e > (S.named ? 31 : 25)) { if (++S.bad > 5) p = null; } else S.bad = 0;
-        if (!S.named && ++S.age2 > 50) p = null; // locked on for a while and still no two centres: not a cube
+        if (!S.named && ++S.age2 > 50 && d > SURE) p = null; // locked on for a while and still no two centres: not a cube
+        S.lost = d > SHOWN ? S.lost + 1 : 0;
+        if (S.lost > 15) { p = null; S.bad = 6; S.lost = 0; }
       } else {
-        const K = S.named ? EK : null, lim = K ? 22 : 17;
-        if (S.away) { if (S.offer) { p = turnRight(fr, refine(fr, S.offer, K, 2, 5), K); if (p && p.e > lim + 2) p = null; S.offer = null; } }
-        else { p = turnRight(fr, detect(fr, K), K); if (p && p.e > lim) p = null; }
-        S.want = !p;
+        const K = S.expects;
+        if (S.away) { if (S.offer) { p = turnRight(fr, snap(fr, refine(fr, S.offer, K, 1.5, 5), K, .09, 6), K); S.offer = null; } }
+        else p = turnRight(fr, detect(fr, K), K);
+        if (p && (p.e > 26 || doubt(fr, p) > SURE)) p = null;
+        S.lost = 0;
       }
-      if (!p) { S.e = 99; S.good = 0; S.trust = false; if (S.P && (S.bad > 5 || S.age2 > 50)) { S.P = null; S.vel = null; S.bad = 0; if (!S.named) reset(); } S.seen = null; S.want = !S.P; return S; }
+      if (!p) { blank(); S.e = S.doubt = 99; S.good = 0; S.trust = false; if (S.P && (S.bad > 5 || S.age2 > 50)) { S.P = null; S.vel = null; S.bad = 0; if (!S.named) reset(); } S.want = !S.P; return S; }
       S.vel = S.P ? { r: rvec(mm(p.R, tr(S.P.R))), t: p.t.map((x, i) => x - S.P.t[i]) } : null;
       if (S.vel && Math.hypot(...S.vel.r) > .5) S.vel = null;
-      S.P = { R: p.R, t: p.t }; S.e = p.e; const ok = p.e < 28; if (ok) S.good++; 
+      S.P = { R: p.R, t: p.t }; S.e = p.e; S.doubt = doubt(fr, p); S.usual = Math.min(S.usual + .1, S.doubt); const ok = p.e < 28; if (ok) S.good++;
       // slipped a quarter turn while following? put it right, or let go
-      const ag = agree(fr, S.P); S.off = ag < 0 ? (S.off || 0) + 1 : 0;
-      if (S.off > 3) { const q = turnRight(fr, S.P, k); S.off = 0; if (q && q.e < 20) { S.P = { R: q.R, t: q.t }; S.vel = null; } else { if (++S.clash > 2) reset(); S.P = null; S.vel = null; S.seen = null; S.e = 99; S.want = true; return S; } }
+      const ag = agree(fr, S.P); S.off = ag < 0 ? S.off + 1 : 0;
+      if (S.off > 3) { S.off = 0; blank(); const q = turnRight(fr, S.P, k); if (q && q.e < 20) { S.P = { R: q.R, t: q.t }; S.vel = null; } else { if (++S.clash > 2) reset(); S.P = null; S.vel = null; S.e = 99; S.want = true; return S; } }
       if (ag > 0 && S.clash) S.clash = Math.max(0, S.clash - .05);
+      const out = []; score(fr, S.P, k, out);
+      if (S.e < 23) { if (S.vel && Math.hypot(...S.vel.r) > .3) blank(); out.forEach(look); }
       if (ag === 2) S.trust = true; else if (ag < 0 || S.e > 14) S.trust = false; // once certain, stay so only while the fit holds
-      const out = []; score(fr, S.P, k, out); S.seen = out;
       const calm = !S.vel || Math.hypot(...S.vel.r) < .055; // blurred frames are followed, not read
-      if (p.e < Math.min(23, S.floor + 7) && read && calm && ag > 0 && S.trust && S.good > 1) for (const o of out) {
-        const mid = o.s % 9 === 4; if (o.vis < .3 || o.dev > (mid ? 20 : 8)) continue;
-        let [c, d, m] = cls(o.c); const side = o.s / 9 | 0;
-        // the cube is pinned down, so a red-or-orange centre is simply the side's own colour: learn its shade from it
-        if (mid && S.named && c !== side && (c === 1 || c === 4) && (side === 1 || side === 4)) { c = side; d = Math.min(d, 6); m = 6; }
-        if (d > (c ? 13 : 19) || m < 2) continue; // skin and shadows land further out
-        const q = Math.exp(-((c ? d : d * .6) ** 2) / 40); // a close match counts far more than a vague one
-        for (let k = 0; k < 6; k++) S.votes[o.s][k] *= 1 - .06 * q;
-        S.votes[o.s][c] += Math.min(2, m / 10) * o.vis * q; S.n[o.s]++;
-        settle1(o.s, c);
-        if (S.lock[o.s] === c || (S.lock[o.s] < 0 && lean(o.s, .7, 0, 1) === c)) { const K = S.known[o.s]; S.known[o.s] = K ? K.map((x, i) => x + (o.c[i] - x) * .15) : o.c.slice(); }
+      if (S.e < Math.min(23, S.floor + 7) && calm && ag > 0 && S.good > 1) {
+        // one side alone could be any of four ways round, which only makes no difference if it is all one colour
+        const f = [0,1,2,3,4,5].reduce((b, f) => facing(S.P, f) > facing(S.P, b) ? f : b), plain = S.named && [0,1,2,3,4,5,6,7,8].every(i => glimpse(f * 9 + i) === f);
+        for (const o of out) if (S.trust || (plain && (o.s / 9 | 0) === f)) read(o);
       }
       if (!S.named && ok) name(); if (S.named && S.tick % 10 === 5) warm();
-      if (S.named) for (let c = 1; c < 6; c++) if (sure(c * 9 + 4) === c) S.refs[c] = REF0[c].map((x, i) => (x + S.known[c * 9 + 4][i]) / 2);
+      if (S.named) for (let c = 1; c < 6; c++) { const K = S.known[c * 9 + 4]; if (K && sure(c * 9 + 4) === c) S.refs[c] = REF0[c].map((x, i) => (x + K[i]) / 2); }
       return S;
     }
-    S.push = push; S.sure = sure; S.forget = forget; S.reset = reset; S.cls = cls; return S;
+    Object.defineProperty(S, 'sound', { get: () => !!S.P && S.doubt < SHOWN });
+    S.push = push; S.sure = sure; S.showing = showing; S.forget = forget; S.reset = reset; S.cls = cls; return S;
   }
   /* ---------- guide: follow a cube whose colours are known, and notice turns ----------
      cols: six Lab colours. frame(fr, now, next, want): now = current stickers,
